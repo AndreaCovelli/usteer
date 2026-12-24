@@ -1,0 +1,53 @@
+name: Test
+
+on:
+  pull_request:
+  push:
+    branches:
+      - openwrt-devel-apk-version
+
+permissions:
+  contents: read
+
+concurrency:
+  group: test-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  test:
+    name: Host tests
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    env:
+      # The versions in OpenWrt 25.12.7.
+      LIBUBOX_COMMIT: ff13b89e82e64cdd7853419504e51ec0c7e487e0
+      UBUS_COMMIT: 24864e7840b3a02a9ef76284a373f6b2f00b8a9b
+    steps:
+      - name: Check out usteer
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install the libubox build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends cmake libjson-c-dev pkgconf
+
+      # The tests use only the static library and the headers of libubox, and
+      # the header of libubus.
+      - name: Build libubox and fetch the libubus header
+        run: |
+          set -euo pipefail
+          fetch() {
+            git init -q "$3"
+            git -C "$3" fetch -q --depth=1 "https://git.openwrt.org/project/$1.git" "$2"
+            git -C "$3" checkout -q --detach FETCH_HEAD
+          }
+          deps="$RUNNER_TEMP/deps"
+          fetch libubox "$LIBUBOX_COMMIT" "$deps/include/libubox"
+          fetch ubus "$UBUS_COMMIT" "$deps/ubus"
+          cmake -S "$deps/include/libubox" -B "$deps/lib" -DBUILD_LUA=OFF -DBUILD_EXAMPLES=OFF
+          cmake --build "$deps/lib" --target ubox-static
+
+      - name: Run the tests
+        run: sh tests/run.sh "$RUNNER_TEMP/deps" "$RUNNER_TEMP/deps/ubus"
